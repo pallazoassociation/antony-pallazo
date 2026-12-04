@@ -211,3 +211,4 @@ function realAdmin() {
 
 module.exports = makeHandler(realAdmin);
 module.exports.makeHandler = makeHandler; // exported for tests
+module.exports.requireAdmin = requireAdmin; // shared with api/monthly-report.js

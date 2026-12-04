@@ -78,11 +78,11 @@ var AUTH_PROBE_TABLES = ["flats","bills","payments","payment_submissions","notif
   "eb_details","employee_details","monthly_summary","overdue_summary","flat_month_status","live_bank_balance",
   "pending_approvals_summary"];
 
-async function callAuthApi(body, token) {
+async function callAuthApi(body, token, url) {
   try {
     var headers = { "Content-Type": "application/json" };
     if (token) headers.Authorization = "Bearer " + token;
-    var res = await fetch("/api/auth", { method: "POST", headers: headers, body: JSON.stringify(body) });
+    var res = await fetch(url || "/api/auth", { method: "POST", headers: headers, body: JSON.stringify(body) });
     var json = {};
     try { json = await res.json(); } catch (e) {}
     return { ok: res.ok && json.ok === true, status: res.status, body: json };
@@ -985,7 +985,7 @@ export default function App() {
         <div style={{display:tab==="overdue"?"block":"none"}}><OverdueTab {...sharedProps} reload={loadData}/></div>
         <div style={{display:tab==="income"?"block":"none"}}><IncomeTab {...sharedProps} reload={loadData}/></div>
         <div style={{display:tab==="expenses"?"block":"none"}}><ExpensesTab {...sharedProps} reload={loadData}/></div>
-        <div style={{display:tab==="reports"?"block":"none"}}><ReportsTab {...sharedProps}/></div>
+        <div style={{display:tab==="reports"?"block":"none"}}><ReportsTab {...sharedProps} canEmail={true}/></div>
         <div style={{display:tab==="info"?"block":"none"}}><InfoTab {...sharedProps} reload={loadData}/></div>
         <div style={{display:tab==="approvals"?"block":"none"}}><ApprovalsTab {...sharedProps} reload={loadData} initSec={approvalInitSec}/></div>
         <div style={{display:tab==="notices"?"block":"none"}}><NoticesTab notices={notices} showToast={showToast} reload={loadData}/></div>
@@ -3977,57 +3977,11 @@ function ApprovalsTab(props) {
 }
 
 // ── ReportsTab ─────────────────────────────────────────────────
-function ReportsTab(props) {
-  var [activeReport, setActiveReport] = useState(null);
-  var [reportData, setReportData] = useState(null);
-  var [loadingReport, setLoadingReport] = useState(false);
-  var [filters, setFilters] = useState({fromMonth:"2022-06", toMonth:getCurrentMonth(), flatId:""});
-
-  var ALL_FLATS_LIST = ["A1","A2","A3","A4","A5","A6","B1","B2","B3","B4","B5","B6","C1","C2","C3","C4","C5","C6","D1D2","D3","D4","D5","E1","E2","E3","E4","F1","F2","F3","F4"];
-
-  var REPORT_CATEGORIES = [
-    { cat:"Financial", reports:[
-      {id:"monthly_collection",  icon:"📅", name:"Monthly Collection Summary",  desc:"Billed vs collected vs outstanding, by month"},
-      {id:"monthly_expense",     icon:"📉", name:"Monthly Expense Summary",      desc:"Total expenses by month with category breakdown"},
-      {id:"income_expenditure",  icon:"📈", name:"Income & Expenditure",         desc:"Full income/expense statement for a period"},
-      {id:"bank_balance",        icon:"🏦", name:"Bank Balance Statement",       desc:"Opening, inflows, outflows, closing balance"},
-      {id:"expense_category",    icon:"🥧", name:"Expense by Category",          desc:"Category-wise expense breakdown with trend"},
-      {id:"corpus_register",     icon:"💎", name:"Corpus Fund Register",         desc:"Who paid, who hasn't, running total"},
-      {id:"fd_register",         icon:"🏛", name:"Fixed Deposit Register",       desc:"Investments, maturities, interest earned"},
-    ]},
-    { cat:"Collection & Dues", reports:[
-      {id:"flat_ledger",     icon:"📒", name:"Flat-wise Ledger",        desc:"Complete payment history for one flat"},
-      {id:"defaulter_list",  icon:"🚨", name:"Defaulter / Dues Report", desc:"Current & all-time overdue, sorted by severity"},
-      {id:"ageing_report",   icon:"⏳", name:"Arrear Ageing Report",    desc:"0-30 / 31-60 / 61-90 / 90+ days overdue"},
-      {id:"payment_mode",    icon:"💳", name:"Payment Mode Summary",    desc:"Cash / UPI / NEFT / Cheque reconciliation"},
-      {id:"advance_payment", icon:"⏩", name:"Advance Payment Report",  desc:"Flats that have pre-paid future months"},
-      {id:"variance_report", icon:"⚖️", name:"Payment Variance Report", desc:"Short / excess payments — mismatches between paid and expected amounts"},
-    ]},
-    { cat:"Resident & Operational", reports:[
-      {id:"agm_report",     icon:"📋", name:"Annual General Report",   desc:"Full year summary for AGM presentation"},
-      {id:"salary_register",icon:"👷", name:"Staff Salary Register",   desc:"Monthly payslip-style summary"},
-      {id:"slab_history",   icon:"🏷", name:"Maintenance Slab History",desc:"When rates changed and by how much"},
-      {id:"eb_summary",     icon:"⚡", name:"EB / Utility Summary",    desc:"Block-wise electricity service numbers"},
-    ]},
-  ];
-
-  async function openReport(reportId) {
-    setActiveReport(reportId);
-    setLoadingReport(true);
-    setReportData(null);
-    var data = {};
-
-    // Default to current financial year (Apr–Mar) when opening AGM report for the first time
-    if (reportId==="agm_report" && filters.fromMonth==="2022-06") {
-      var now = new Date();
-      var fyStartYear = now.getMonth()>=3 ? now.getFullYear() : now.getFullYear()-1; // FY starts April
-      var fyFrom = fyStartYear+"-04";
-      var fyTo   = (fyStartYear+1)+"-03";
-      if (fyTo > getCurrentMonth()) fyTo = getCurrentMonth();
-      filters = Object.assign({}, filters, {fromMonth:fyFrom, toMonth:fyTo});
-      setFilters(filters);
-    }
-
+// Fetches the rows a report needs. Shared by the Reports screen and the monthly e-mail job,
+// so the e-mailed workbook always matches what the screen shows.
+async function fetchReportData(reportId, filters, ctx) {
+  ctx = ctx || {};
+  var data = {};
     if (reportId==="monthly_collection") {
       var r = await supabase.from("monthly_summary").select("*").order("billing_month");
       data.rows = r.data || [];
@@ -4140,15 +4094,93 @@ function ReportsTab(props) {
       data.overdue = ov3.data||[]; data.balance = lb2.data||{};
     }
     else if (reportId==="salary_register") {
-      data.rows = props.employeeDetails || [];
+      data.rows = ctx.employeeDetails || [];
     }
     else if (reportId==="slab_history") {
-      data.rows = props.maintenanceSlabs || [];
+      data.rows = ctx.maintenanceSlabs || [];
     }
     else if (reportId==="eb_summary") {
-      data.rows = props.ebDetails || [];
+      data.rows = ctx.ebDetails || [];
+    }
+  return data;
+}
+
+function ReportsTab(props) {
+  var [activeReport, setActiveReport] = useState(null);
+  var [reportData, setReportData] = useState(null);
+  var [loadingReport, setLoadingReport] = useState(false);
+  var [filters, setFilters] = useState({fromMonth:"2022-06", toMonth:getCurrentMonth(), flatId:""});
+
+  var ALL_FLATS_LIST = ["A1","A2","A3","A4","A5","A6","B1","B2","B3","B4","B5","B6","C1","C2","C3","C4","C5","C6","D1D2","D3","D4","D5","E1","E2","E3","E4","F1","F2","F3","F4"];
+
+  var REPORT_CATEGORIES = [
+    { cat:"Financial", reports:[
+      {id:"monthly_collection",  icon:"📅", name:"Monthly Collection Summary",  desc:"Billed vs collected vs outstanding, by month"},
+      {id:"monthly_expense",     icon:"📉", name:"Monthly Expense Summary",      desc:"Total expenses by month with category breakdown"},
+      {id:"income_expenditure",  icon:"📈", name:"Income & Expenditure",         desc:"Full income/expense statement for a period"},
+      {id:"bank_balance",        icon:"🏦", name:"Bank Balance Statement",       desc:"Opening, inflows, outflows, closing balance"},
+      {id:"expense_category",    icon:"🥧", name:"Expense by Category",          desc:"Category-wise expense breakdown with trend"},
+      {id:"corpus_register",     icon:"💎", name:"Corpus Fund Register",         desc:"Who paid, who hasn't, running total"},
+      {id:"fd_register",         icon:"🏛", name:"Fixed Deposit Register",       desc:"Investments, maturities, interest earned"},
+    ]},
+    { cat:"Collection & Dues", reports:[
+      {id:"flat_ledger",     icon:"📒", name:"Flat-wise Ledger",        desc:"Complete payment history for one flat"},
+      {id:"defaulter_list",  icon:"🚨", name:"Defaulter / Dues Report", desc:"Current & all-time overdue, sorted by severity"},
+      {id:"ageing_report",   icon:"⏳", name:"Arrear Ageing Report",    desc:"0-30 / 31-60 / 61-90 / 90+ days overdue"},
+      {id:"payment_mode",    icon:"💳", name:"Payment Mode Summary",    desc:"Cash / UPI / NEFT / Cheque reconciliation"},
+      {id:"advance_payment", icon:"⏩", name:"Advance Payment Report",  desc:"Flats that have pre-paid future months"},
+      {id:"variance_report", icon:"⚖️", name:"Payment Variance Report", desc:"Short / excess payments — mismatches between paid and expected amounts"},
+    ]},
+    { cat:"Resident & Operational", reports:[
+      {id:"agm_report",     icon:"📋", name:"Annual General Report",   desc:"Full year summary for AGM presentation"},
+      {id:"salary_register",icon:"👷", name:"Staff Salary Register",   desc:"Monthly payslip-style summary"},
+      {id:"slab_history",   icon:"🏷", name:"Maintenance Slab History",desc:"When rates changed and by how much"},
+      {id:"eb_summary",     icon:"⚡", name:"EB / Utility Summary",    desc:"Block-wise electricity service numbers"},
+    ]},
+  ];
+
+  var [packBusy, setPackBusy] = useState(false);
+  var [packMsg, setPackMsg] = useState(null);
+
+  // Admin button: e-mail this month's pack now (the same file that is sent automatically on the last day of each month)
+  async function sendPackNow() {
+    if (!window.confirm("E-mail this month's report pack now?\n\nIt goes to the association's report address(es).")) return;
+    setPackBusy(true); setPackMsg(null);
+    try {
+      var cur = await supabase.auth.getSession();
+      var token = cur.data && cur.data.session ? cur.data.session.access_token : null;
+      if (!token) { setPackMsg({ ok: false, text: "This device is on the older sign-in. Log out, log in again, then try again." }); setPackBusy(false); return; }
+      var r = await callAuthApi({ action: "send-now" }, token, "/api/monthly-report");
+      var e = (r.body && r.body.error) || "";
+      if (r.ok) setPackMsg({ ok: true, text: "✅ Sent to " + r.body.sent_to + " address" + (r.body.sent_to === 1 ? "" : "es") + " — " + r.body.reports + " reports, " + r.body.sheets + " sheets." + (r.body.failed && r.body.failed.length ? " Could not generate: " + r.body.failed.join(", ") + "." : "") });
+      else if (e === "email_not_configured") setPackMsg({ ok: false, text: "Gmail isn't set up yet. Add GMAIL_USER and GMAIL_APP_PASSWORD in Vercel (Settings → Environment Variables), redeploy, then try again." });
+      else if (e === "email_failed") setPackMsg({ ok: false, text: "Gmail refused to send: " + ((r.body && r.body.detail) || "unknown reason") });
+      else setPackMsg({ ok: false, text: describeApiFailure(r) });
+    } catch (err) { setPackMsg({ ok: false, text: "Could not send: " + (err.message || err) }); }
+    setPackBusy(false);
+  }
+
+  async function openReport(reportId) {
+    setActiveReport(reportId);
+    setLoadingReport(true);
+    setReportData(null);
+
+    // Default to current financial year (Apr–Mar) when opening AGM report for the first time
+    if (reportId==="agm_report" && filters.fromMonth==="2022-06") {
+      var now = new Date();
+      var fyStartYear = now.getMonth()>=3 ? now.getFullYear() : now.getFullYear()-1; // FY starts April
+      var fyFrom = fyStartYear+"-04";
+      var fyTo   = (fyStartYear+1)+"-03";
+      if (fyTo > getCurrentMonth()) fyTo = getCurrentMonth();
+      filters = Object.assign({}, filters, {fromMonth:fyFrom, toMonth:fyTo});
+      setFilters(filters);
     }
 
+    var data = await fetchReportData(reportId, filters, {
+      employeeDetails: props.employeeDetails,
+      maintenanceSlabs: props.maintenanceSlabs,
+      ebDetails: props.ebDetails
+    });
     setReportData(data);
     setLoadingReport(false);
   }
@@ -4177,6 +4209,14 @@ function ReportsTab(props) {
 
   return (
     <div style={{padding:"14px 16px 24px"}}>
+      {props.canEmail && (
+        <div style={{background:"var(--card)",border:"1.5px solid var(--border)",borderRadius:12,padding:"12px 14px",marginBottom:16}}>
+          <div style={{fontSize:13,fontWeight:700}}>📧 Monthly report pack</div>
+          <div style={{fontSize:12,color:"var(--muted)",margin:"4px 0 10px",lineHeight:1.5}}>All reports in one Excel file, e-mailed automatically on the last day of every month. You can also send this month's pack now.</div>
+          <button className="btn btn-secondary" onClick={sendPackNow} disabled={packBusy}>{packBusy ? "Sending…" : "Send this month's pack now"}</button>
+          {packMsg && <div style={{marginTop:8,fontSize:12,color:packMsg.ok?"var(--green)":"var(--red)",lineHeight:1.5}}>{packMsg.text}</div>}
+        </div>
+      )}
       <div style={{fontSize:11,fontWeight:700,letterSpacing:"1px",textTransform:"uppercase",color:"var(--muted)",marginBottom:12}}>Available Reports</div>
       {REPORT_CATEGORIES.map(function(group){
         return (
@@ -4286,6 +4326,7 @@ function ReportViewer(props) {
       headers: headers,
       rows: rawRows
     });
+    if (props.sheetsOut) props.sheetsOut.push(exportSheetsRef.current[exportSheetsRef.current.length - 1]);
     return (
       <table className="report-table">
         <thead><tr>{headers.map(function(h){return <th key={h}>{h}</th>;})}</tr></thead>
