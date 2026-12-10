@@ -63,6 +63,77 @@ var FLAT_BHK = {
 var CHARGES = {"3BHK":2000,"2BHK":1800,"1BHK":1600};
 var TOTAL_FLATS = Object.keys(FLAT_BHK).length;
 
+// ── UPI payment links ───────────────────────────────────────────────────────
+// Google Pay / NPCI merchant link format: pa, pn, mc, tr, tn, am, cu.
+// A link without the merchant code (mc) and a unique reference (tr) is what Google Pay
+// refuses for a business UPI ID — even though paying the same ID by hand works.
+var DEFAULT_UPI_ID = "pallazoapartmentresidentswelfareassociationmedavakkam.ibz@icici";
+var DEFAULT_UPI_MCC = "8641";   // civic / social / fraternal associations — admin can change it in Info
+function upiAmount(n) { var v = Number(n); return isFinite(v) && v > 0 ? v.toFixed(2) : ""; }
+function upiPayment(info, o) {
+  info = info || {}; o = o || {};
+  var am = upiAmount(o.amount);
+  if (!am) return null;                                            // never build a link without a valid amount
+  var tr = String(o.tr || ("PLZ" + String(o.flatId || "").replace(/[^A-Za-z0-9]/g, "") + String(o.month || "").replace(/[^0-9]/g, "") + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 10).toUpperCase())).replace(/[^A-Za-z0-9]/g, "").slice(0, 35);
+  var monthText = /^\d{4}-\d{2}$/.test(String(o.month || "")) ? monthLabel(o.month) : String(o.month || "");
+  var note = String(o.note || ("Flat " + o.flatId + " " + monthText + " Maintenance")).replace(/[^A-Za-z0-9 .,\-_\/]/g, "").trim().slice(0, 50);
+  return {
+    pa: String(info.upi_id || DEFAULT_UPI_ID).trim(),
+    pn: String(info.upi_name || "Antony Pallazo").trim(),
+    mc: String(info.upi_mcc || DEFAULT_UPI_MCC).replace(/[^0-9]/g, "").slice(0, 4),
+    tr: tr, tn: note, am: am, cu: "INR",
+  };
+}
+function upiQuery(p) { return ["pa", "pn", "mc", "tr", "tn", "am", "cu"].filter(function(k) { return p[k]; }).map(function(k) { return k + "=" + encodeURIComponent(p[k]); }).join("&"); }
+function upiLinks(p, ua) {
+  var q = upiQuery(p); ua = ua != null ? ua : ((typeof navigator !== "undefined" && navigator.userAgent) || "");
+  var android = /Android/i.test(ua), ios = /iPhone|iPad|iPod/i.test(ua);
+  function app(iosScheme, pkg) { return ios ? iosScheme + "://" + (iosScheme === "gpay" ? "upi/pay" : "pay") + "?" + q : android ? "intent://pay?" + q + "#Intent;scheme=upi;package=" + pkg + ";end" : "upi://pay?" + q; }
+  return {
+    any: "upi://pay?" + q,                                          // generic link — every UPI app understands it (NPCI requires it)
+    gpay: app("gpay", "com.google.android.apps.nbu.paisa.user"),
+    phonepe: app("phonepe", "com.phonepe.app"),
+    paytm: app("paytmmp", "net.one97.paytm"),
+  };
+}
+
+function UpiPayButtons(props) {
+  var [attempt, setAttempt] = useState(0);
+  var [salt] = useState(function() { return Math.random().toString(36).slice(2, 8).toUpperCase(); });
+  var [copied, setCopied] = useState(false);
+  var light = props.variant === "light";
+  // a fresh transaction reference for every mount and every tap (a reused reference can be refused)
+  var tr = "PLZ" + String(props.flatId || "").replace(/[^A-Za-z0-9]/g, "") + String(props.month || "").replace(/[^0-9]/g, "") + salt + attempt;
+  var p = upiPayment(props.info, { flatId: props.flatId, month: props.month, amount: props.amount, tr: tr });
+  if (!p) return <div style={{fontSize:12,color:light?"rgba(255,255,255,.75)":"var(--muted)",textAlign:"center",padding:"6px 0"}}>Enter the amount to see the UPI payment buttons</div>;
+  var links = upiLinks(p);
+  function tap() { setAttempt(function(n) { return n + 1; }); if (props.onPay) props.onPay(); }
+  function copy() {
+    var done = function() { setCopied(true); setTimeout(function() { setCopied(false); }, 2500); };
+    try { navigator.clipboard.writeText(p.pa).then(done, function() { window.prompt("Copy this UPI ID", p.pa); }); }
+    catch (e) { window.prompt("Copy this UPI ID", p.pa); }
+  }
+  var main = {display:"block",background:light?"#FFF":"#1A9C3E",color:light?"#1A9C3E":"#FFF",textAlign:"center",padding:"13px",borderRadius:12,fontWeight:700,fontSize:15,textDecoration:"none",marginTop:10};
+  var small = {flex:1,display:"block",background:light?"rgba(255,255,255,.18)":"var(--bg)",color:light?"#FFF":"var(--text)",textAlign:"center",padding:"9px 4px",borderRadius:10,fontWeight:600,fontSize:12.5,textDecoration:"none",border:light?"1px solid rgba(255,255,255,.35)":"1px solid var(--border)"};
+  var muted = light ? "rgba(255,255,255,.75)" : "var(--muted)";
+  return (
+    <div>
+      <a href={links.gpay} onClick={tap} style={main}>💳 Pay with Google Pay — {fmtRupee(Number(p.am))}</a>
+      <div style={{display:"flex",gap:8,marginTop:8}}>
+        <a href={links.phonepe} onClick={tap} style={small}>PhonePe</a>
+        <a href={links.paytm} onClick={tap} style={small}>Paytm</a>
+        <a href={links.any} onClick={tap} style={small}>Other UPI app</a>
+      </div>
+      <div style={{fontSize:11.5,color:muted,marginTop:10,lineHeight:1.5,textAlign:"center"}}>
+        Paying to <b style={{wordBreak:"break-all"}}>{p.pa}</b>{" "}
+        <button type="button" onClick={copy} style={{background:"none",border:"none",color:light?"#FFF":"var(--gold)",fontWeight:700,fontSize:11.5,cursor:"pointer",textDecoration:"underline",padding:0}}>{copied ? "Copied ✓" : "Copy UPI ID"}</button>
+      </div>
+      <div style={{fontSize:11,color:muted,marginTop:4,lineHeight:1.5,textAlign:"center"}}>If your app says the payment failed, pay this UPI ID from inside the app instead, then submit the payment details.</div>
+    </div>
+  );
+}
+
+
 var ALL_FLAT_IDS = ["A1","A2","A3","A4","A5","A6","B1","B2","B3","B4","B5","B6","C1","C2","C3","C4","C5","C6","D1D2","D3","D4","D5","E1","E2","E3","E4","F1","F2","F3","F4"];
 
 // ── Supabase Auth bridge (stage 3) ─────────────────────────────────────────
@@ -2298,7 +2369,8 @@ function InfoTab(props) {
       result = editing
         ? await supabase.from("employee_details").update(data).eq("id",editing.id)
         : await supabase.from("employee_details").insert(data);
-    } else if (formType==="aptinfo") {
+    } else if (formType==="aptinfo" || formType==="bankinfo") {
+      // Both forms are stored as key/value rows in apartment_info (the Bank form used to have no save branch at all)
       var keys = Object.keys(form);
       for (var i=0;i<keys.length;i++) {
         await supabase.from("apartment_info").upsert({key:keys[i],value:String(form[keys[i]])},{onConflict:"key"});
@@ -2649,6 +2721,11 @@ function InfoTab(props) {
                 </div>
                 <div className="form-group"><label className="form-label">IFSC Code</label><input className="form-input" placeholder="e.g. ICIC0002702" value={form.ifsc||""} onChange={function(e){setForm(function(p){return Object.assign({},p,{ifsc:e.target.value});})}}/></div>
                 <div className="form-group"><label className="form-label">UPI ID</label><input className="form-input" placeholder="e.g. name@icici" value={form.upi_id||""} onChange={function(e){setForm(function(p){return Object.assign({},p,{upi_id:e.target.value});})}}/></div>
+                <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                  <div className="form-group"><label className="form-label">UPI payee name</label><input className="form-input" placeholder="as registered with the bank" value={form.upi_name||""} onChange={function(e){var v=e.target.value;setForm(function(p){return Object.assign({},p,{upi_name:v});});}}/></div>
+                  <div className="form-group"><label className="form-label">UPI merchant code</label><input className="form-input" placeholder="4 digits, e.g. 8641" inputMode="numeric" value={form.upi_mcc||""} onChange={function(e){var v=e.target.value;setForm(function(p){return Object.assign({},p,{upi_mcc:v});});}}/></div>
+                </div>
+                <div style={{fontSize:11,color:"var(--muted)",margin:"-4px 0 12px",lineHeight:1.5}}>The merchant code (MCC) and payee name are in your bank's UPI QR code. Google Pay needs them for a business UPI ID. Leave blank to use the defaults.</div>
               </>}
               <button className="btn btn-success" onClick={saveForm} disabled={saving}>{saving?<span className="spinner"/>:(editing?"✅ Update":"✅ Save")}</button>
               <button className="btn btn-secondary mt10" onClick={function(){setShowForm(false);}}>Cancel</button>
@@ -2937,30 +3014,23 @@ function ResidentPortal(props) {
                 var curBill = bills.find(function(b){return b.billing_month===getCurrentMonth()&&b.status==="overdue";});
                 if(!curBill&&overdueBills.length===0) return null; // nothing due
                 var dueBill = curBill||overdueBills[0];
-                var upiId = resAptInfo.upi_id||"pallazoapartmentresidentswelfareassociationmedavakkam.ibz@icici";
-                var payeeName = "Antony Pallazo";
                 var amount = dueBill ? (dueBill.arrears||dueBill.total_amount||flatCharge) : flatCharge;
-                var note = "Flat "+flatId+" "+monthLabel(dueBill?dueBill.billing_month:getCurrentMonth())+" Maintenance";
-                var upiUrl = "upi://pay?pa="+encodeURIComponent(upiId)+"&pn="+encodeURIComponent(payeeName)+"&am="+amount+"&cu=INR&tn="+encodeURIComponent(note);
+                var dueMonth = dueBill ? dueBill.billing_month : getCurrentMonth();
                 return (
-                  <a href={upiUrl} style={{display:"block",background:"#1A9C3E",color:"#FFF",textAlign:"center",padding:"13px",borderRadius:12,fontWeight:700,fontSize:15,textDecoration:"none",marginTop:10,letterSpacing:"0.3px"}}
-                    onClick={function(){
-                      // After UPI payment, remind resident to submit screenshot
+                  <UpiPayButtons info={resAptInfo} flatId={flatId} month={dueMonth} amount={amount}
+                    onPay={function(){
+                      // After UPI payment, remind resident to submit the payment details
                       setTimeout(function(){
                         if(window.confirm("Did your UPI payment go through?\n\nTap OK to submit payment details for admin verification.")){
-                          var anyBill2 = bills.find(function(b){return b.total_amount>0;});
-                          var fc = anyBill2?anyBill2.total_amount:"";
                           setPayForm(function(p){return Object.assign({},p,{
-                            billing_month:dueBill?dueBill.billing_month:getCurrentMonth(),
+                            billing_month:dueMonth,
                             amount:String(amount),
                             mode:"UPI"
                           });});
                           setShowPayForm(true);
                         }
                       }, 3000);
-                    }}>
-                    💳 Pay via UPI — {fmtRupee(amount)}
-                  </a>
+                    }}/>
                 );
               })()}
             </div>
@@ -3136,7 +3206,7 @@ function ResidentPortal(props) {
                     });
                   }}
                   readOnly/>
-              : <TenantInfoTab aptInfo={resAptInfo} maintenanceSlabs={resSlabs} flatCharge={(bills.find(function(b){return b.total_amount>0;})||{}).total_amount||0}/>
+              : <TenantInfoTab aptInfo={resAptInfo} maintenanceSlabs={resSlabs} flatId={flatId} flatCharge={(bills.find(function(b){return b.total_amount>0;})||{}).total_amount||0}/>
             }
           </div>
         </div>
@@ -3169,27 +3239,11 @@ function ResidentPortal(props) {
               </div>
               <div className="sheet-body">
                 {/* UPI Quick Pay Banner */}
-                {(function(){
-                  var upiId = resAptInfo.upi_id||"pallazoapartmentresidentswelfareassociationmedavakkam.ibz@icici";
-                  var amt = parseInt(payForm.amount)||0;
-                  var month = payForm.billing_month||getCurrentMonth();
-                  var note = "Flat "+flatId+" "+monthLabel(month)+" Maintenance";
-                  var upiUrl = "upi://pay?pa="+encodeURIComponent(upiId)+"&pn="+encodeURIComponent("Antony Pallazo")+"&am="+(amt||"")+"&cu=INR&tn="+encodeURIComponent(note);
-                  return (
-                    <div style={{background:"linear-gradient(135deg,#0F5C2A,#1A9C3E)",borderRadius:14,padding:"14px 16px",marginBottom:16}}>
-                      <div style={{color:"rgba(255,255,255,.7)",fontSize:11,marginBottom:6,letterSpacing:"0.5px"}}>STEP 1 — PAY VIA UPI</div>
-                      <a href={upiUrl} style={{display:"block",background:"#FFF",color:"#1A9C3E",textAlign:"center",padding:"12px",borderRadius:10,fontWeight:700,fontSize:15,textDecoration:"none",marginBottom:8}}>
-                        💳 Open UPI App {amt>0?"— "+fmtRupee(amt):""}
-                      </a>
-                      <div style={{display:"flex",justifyContent:"center",gap:16}}>
-                        {["GPay","PhonePe","Paytm","BHIM"].map(function(app){
-                          return <span key={app} style={{color:"rgba(255,255,255,.7)",fontSize:11}}>{app}</span>;
-                        })}
-                      </div>
-                      <div style={{color:"rgba(255,255,255,.6)",fontSize:11,marginTop:8,textAlign:"center"}}>After paying, fill details below and submit for admin verification</div>
-                    </div>
-                  );
-                })()}
+                <div style={{background:"linear-gradient(135deg,#0F5C2A,#1A9C3E)",borderRadius:14,padding:"14px 16px",marginBottom:16}}>
+                  <div style={{color:"rgba(255,255,255,.7)",fontSize:11,marginBottom:2,letterSpacing:"0.5px"}}>STEP 1 — PAY VIA UPI</div>
+                  <UpiPayButtons info={resAptInfo} flatId={flatId} month={payForm.billing_month||getCurrentMonth()} amount={payForm.amount} variant="light"/>
+                  <div style={{color:"rgba(255,255,255,.6)",fontSize:11,marginTop:8,textAlign:"center"}}>After paying, fill details below and submit for admin verification</div>
+                </div>
                 <div style={{fontSize:12,fontWeight:700,color:"var(--muted)",letterSpacing:"1px",marginBottom:10}}>STEP 2 — FILL PAYMENT DETAILS</div>
 
                 {/* Payment type toggle */}
@@ -4910,16 +4964,7 @@ function TenantInfoTab(props) {
           );
         })}
         {/* Quick UPI Pay button */}
-        {(function(){
-          var upiId = aptInfo.upi_id||"pallazoapartmentresidentswelfareassociationmedavakkam.ibz@icici";
-          var charge = props.flatCharge || 0;
-          var upiUrl = "upi://pay?pa="+encodeURIComponent(upiId)+"&pn="+encodeURIComponent("Antony Pallazo")+"&am="+charge+"&cu=INR&tn="+encodeURIComponent("Maintenance Payment");
-          return charge>0 ? (
-            <a href={upiUrl} style={{display:"block",background:"#1A9C3E",color:"#FFF",textAlign:"center",padding:"13px",borderRadius:10,fontWeight:700,fontSize:15,textDecoration:"none",marginTop:12}}>
-              💳 Pay ₹{charge.toLocaleString("en-IN")} via UPI
-            </a>
-          ) : null;
-        })()}
+        {props.flatCharge > 0 && <UpiPayButtons info={aptInfo} flatId={props.flatId} month={getCurrentMonth()} amount={props.flatCharge}/>}
       </div>
     </div>
   );

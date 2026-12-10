@@ -133,6 +133,106 @@ var FLAT_BHK = {
 };
 var CHARGES = { "3BHK": 2e3, "2BHK": 1800, "1BHK": 1600 };
 var TOTAL_FLATS = Object.keys(FLAT_BHK).length;
+var DEFAULT_UPI_ID = "pallazoapartmentresidentswelfareassociationmedavakkam.ibz@icici";
+var DEFAULT_UPI_MCC = "8641";
+function upiAmount(n) {
+  var v = Number(n);
+  return isFinite(v) && v > 0 ? v.toFixed(2) : "";
+}
+function upiPayment(info, o) {
+  info = info || {};
+  o = o || {};
+  var am = upiAmount(o.amount);
+  if (!am) return null;
+  var tr = String(o.tr || "PLZ" + String(o.flatId || "").replace(/[^A-Za-z0-9]/g, "") + String(o.month || "").replace(/[^0-9]/g, "") + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 10).toUpperCase()).replace(/[^A-Za-z0-9]/g, "").slice(0, 35);
+  var monthText = /^\d{4}-\d{2}$/.test(String(o.month || "")) ? monthLabel(o.month) : String(o.month || "");
+  var note = String(o.note || "Flat " + o.flatId + " " + monthText + " Maintenance").replace(/[^A-Za-z0-9 .,\-_\/]/g, "").trim().slice(0, 50);
+  return {
+    pa: String(info.upi_id || DEFAULT_UPI_ID).trim(),
+    pn: String(info.upi_name || "Antony Pallazo").trim(),
+    mc: String(info.upi_mcc || DEFAULT_UPI_MCC).replace(/[^0-9]/g, "").slice(0, 4),
+    tr,
+    tn: note,
+    am,
+    cu: "INR"
+  };
+}
+function upiQuery(p) {
+  return ["pa", "pn", "mc", "tr", "tn", "am", "cu"].filter(function(k) {
+    return p[k];
+  }).map(function(k) {
+    return k + "=" + encodeURIComponent(p[k]);
+  }).join("&");
+}
+function upiLinks(p, ua) {
+  var q = upiQuery(p);
+  ua = ua != null ? ua : typeof navigator !== "undefined" && navigator.userAgent || "";
+  var android = /Android/i.test(ua), ios = /iPhone|iPad|iPod/i.test(ua);
+  function app(iosScheme, pkg) {
+    return ios ? iosScheme + "://" + (iosScheme === "gpay" ? "upi/pay" : "pay") + "?" + q : android ? "intent://pay?" + q + "#Intent;scheme=upi;package=" + pkg + ";end" : "upi://pay?" + q;
+  }
+  return {
+    any: "upi://pay?" + q,
+    // generic link — every UPI app understands it (NPCI requires it)
+    gpay: app("gpay", "com.google.android.apps.nbu.paisa.user"),
+    phonepe: app("phonepe", "com.phonepe.app"),
+    paytm: app("paytmmp", "net.one97.paytm")
+  };
+}
+function UpiPayButtons(props) {
+  var [attempt, setAttempt] = (0, import_react.useState)(0);
+  var [salt] = (0, import_react.useState)(function() {
+    return Math.random().toString(36).slice(2, 8).toUpperCase();
+  });
+  var [copied, setCopied] = (0, import_react.useState)(false);
+  var light = props.variant === "light";
+  var tr = "PLZ" + String(props.flatId || "").replace(/[^A-Za-z0-9]/g, "") + String(props.month || "").replace(/[^0-9]/g, "") + salt + attempt;
+  var p = upiPayment(props.info, { flatId: props.flatId, month: props.month, amount: props.amount, tr });
+  if (!p) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 12, color: light ? "rgba(255,255,255,.75)" : "var(--muted)", textAlign: "center", padding: "6px 0" }, children: "Enter the amount to see the UPI payment buttons" });
+  var links = upiLinks(p);
+  function tap() {
+    setAttempt(function(n) {
+      return n + 1;
+    });
+    if (props.onPay) props.onPay();
+  }
+  function copy() {
+    var done = function() {
+      setCopied(true);
+      setTimeout(function() {
+        setCopied(false);
+      }, 2500);
+    };
+    try {
+      navigator.clipboard.writeText(p.pa).then(done, function() {
+        window.prompt("Copy this UPI ID", p.pa);
+      });
+    } catch (e) {
+      window.prompt("Copy this UPI ID", p.pa);
+    }
+  }
+  var main = { display: "block", background: light ? "#FFF" : "#1A9C3E", color: light ? "#1A9C3E" : "#FFF", textAlign: "center", padding: "13px", borderRadius: 12, fontWeight: 700, fontSize: 15, textDecoration: "none", marginTop: 10 };
+  var small = { flex: 1, display: "block", background: light ? "rgba(255,255,255,.18)" : "var(--bg)", color: light ? "#FFF" : "var(--text)", textAlign: "center", padding: "9px 4px", borderRadius: 10, fontWeight: 600, fontSize: 12.5, textDecoration: "none", border: light ? "1px solid rgba(255,255,255,.35)" : "1px solid var(--border)" };
+  var muted = light ? "rgba(255,255,255,.75)" : "var(--muted)";
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", { href: links.gpay, onClick: tap, style: main, children: [
+      "\u{1F4B3} Pay with Google Pay \u2014 ",
+      fmtRupee(Number(p.am))
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8, marginTop: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("a", { href: links.phonepe, onClick: tap, style: small, children: "PhonePe" }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("a", { href: links.paytm, onClick: tap, style: small, children: "Paytm" }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("a", { href: links.any, onClick: tap, style: small, children: "Other UPI app" })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { fontSize: 11.5, color: muted, marginTop: 10, lineHeight: 1.5, textAlign: "center" }, children: [
+      "Paying to ",
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { style: { wordBreak: "break-all" }, children: p.pa }),
+      " ",
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", onClick: copy, style: { background: "none", border: "none", color: light ? "#FFF" : "var(--gold)", fontWeight: 700, fontSize: 11.5, cursor: "pointer", textDecoration: "underline", padding: 0 }, children: copied ? "Copied \u2713" : "Copy UPI ID" })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 11, color: muted, marginTop: 4, lineHeight: 1.5, textAlign: "center" }, children: "If your app says the payment failed, pay this UPI ID from inside the app instead, then submit the payment details." })
+  ] });
+}
 var ALL_FLAT_IDS = ["A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4", "B5", "B6", "C1", "C2", "C3", "C4", "C5", "C6", "D1D2", "D3", "D4", "D5", "E1", "E2", "E3", "E4", "F1", "F2", "F3", "F4"];
 var AUTH_EMAIL_DOMAIN = "pallazo.invalid";
 function authEmail(identifier) {
@@ -3326,7 +3426,7 @@ function InfoTab(props) {
         active: form.active !== false
       };
       result = editing ? await supabase.from("employee_details").update(data).eq("id", editing.id) : await supabase.from("employee_details").insert(data);
-    } else if (formType === "aptinfo") {
+    } else if (formType === "aptinfo" || formType === "bankinfo") {
       var keys = Object.keys(form);
       for (var i = 0; i < keys.length; i++) {
         await supabase.from("apartment_info").upsert({ key: keys[i], value: String(form[keys[i]]) }, { onConflict: "key" });
@@ -3913,7 +4013,28 @@ function InfoTab(props) {
                 return Object.assign({}, p, { upi_id: e.target.value });
               });
             } })
-          ] })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "form-group", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { className: "form-label", children: "UPI payee name" }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "form-input", placeholder: "as registered with the bank", value: form.upi_name || "", onChange: function(e) {
+                var v = e.target.value;
+                setForm(function(p) {
+                  return Object.assign({}, p, { upi_name: v });
+                });
+              } })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "form-group", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", { className: "form-label", children: "UPI merchant code" }),
+              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { className: "form-input", placeholder: "4 digits, e.g. 8641", inputMode: "numeric", value: form.upi_mcc || "", onChange: function(e) {
+                var v = e.target.value;
+                setForm(function(p) {
+                  return Object.assign({}, p, { upi_mcc: v });
+                });
+              } })
+            ] })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 11, color: "var(--muted)", margin: "-4px 0 12px", lineHeight: 1.5 }, children: "The merchant code (MCC) and payee name are in your bank's UPI QR code. Google Pay needs them for a business UPI ID. Leave blank to use the defaults." })
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "btn btn-success", onClick: saveForm, disabled: saving, children: saving ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "spinner" }) : editing ? "\u2705 Update" : "\u2705 Save" }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { className: "btn btn-secondary mt10", onClick: function() {
@@ -4272,26 +4393,21 @@ function ResidentPortal(props) {
               });
               if (!curBill && overdueBills.length === 0) return null;
               var dueBill = curBill || overdueBills[0];
-              var upiId = resAptInfo.upi_id || "pallazoapartmentresidentswelfareassociationmedavakkam.ibz@icici";
-              var payeeName = "Antony Pallazo";
               var amount = dueBill ? dueBill.arrears || dueBill.total_amount || flatCharge : flatCharge;
-              var note = "Flat " + flatId + " " + monthLabel(dueBill ? dueBill.billing_month : getCurrentMonth()) + " Maintenance";
-              var upiUrl = "upi://pay?pa=" + encodeURIComponent(upiId) + "&pn=" + encodeURIComponent(payeeName) + "&am=" + amount + "&cu=INR&tn=" + encodeURIComponent(note);
-              return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-                "a",
+              var dueMonth = dueBill ? dueBill.billing_month : getCurrentMonth();
+              return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+                UpiPayButtons,
                 {
-                  href: upiUrl,
-                  style: { display: "block", background: "#1A9C3E", color: "#FFF", textAlign: "center", padding: "13px", borderRadius: 12, fontWeight: 700, fontSize: 15, textDecoration: "none", marginTop: 10, letterSpacing: "0.3px" },
-                  onClick: function() {
+                  info: resAptInfo,
+                  flatId,
+                  month: dueMonth,
+                  amount,
+                  onPay: function() {
                     setTimeout(function() {
                       if (window.confirm("Did your UPI payment go through?\n\nTap OK to submit payment details for admin verification.")) {
-                        var anyBill2 = bills.find(function(b) {
-                          return b.total_amount > 0;
-                        });
-                        var fc = anyBill2 ? anyBill2.total_amount : "";
                         setPayForm(function(p) {
                           return Object.assign({}, p, {
-                            billing_month: dueBill ? dueBill.billing_month : getCurrentMonth(),
+                            billing_month: dueMonth,
                             amount: String(amount),
                             mode: "UPI"
                           });
@@ -4299,11 +4415,7 @@ function ResidentPortal(props) {
                         setShowPayForm(true);
                       }
                     }, 3e3);
-                  },
-                  children: [
-                    "\u{1F4B3} Pay via UPI \u2014 ",
-                    fmtRupee(amount)
-                  ]
+                  }
                 }
               );
             }()
@@ -4536,7 +4648,7 @@ function ResidentPortal(props) {
             },
             readOnly: true
           }
-        ) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TenantInfoTab, { aptInfo: resAptInfo, maintenanceSlabs: resSlabs, flatCharge: (bills.find(function(b) {
+        ) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TenantInfoTab, { aptInfo: resAptInfo, maintenanceSlabs: resSlabs, flatId, flatCharge: (bills.find(function(b) {
           return b.total_amount > 0;
         }) || {}).total_amount || 0 }) })
       ] }),
@@ -4575,24 +4687,11 @@ function ResidentPortal(props) {
           }, children: "\u2715" })
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "sheet-body", children: [
-          function() {
-            var upiId = resAptInfo.upi_id || "pallazoapartmentresidentswelfareassociationmedavakkam.ibz@icici";
-            var amt = parseInt(payForm.amount) || 0;
-            var month = payForm.billing_month || getCurrentMonth();
-            var note = "Flat " + flatId + " " + monthLabel(month) + " Maintenance";
-            var upiUrl = "upi://pay?pa=" + encodeURIComponent(upiId) + "&pn=" + encodeURIComponent("Antony Pallazo") + "&am=" + (amt || "") + "&cu=INR&tn=" + encodeURIComponent(note);
-            return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { background: "linear-gradient(135deg,#0F5C2A,#1A9C3E)", borderRadius: 14, padding: "14px 16px", marginBottom: 16 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "rgba(255,255,255,.7)", fontSize: 11, marginBottom: 6, letterSpacing: "0.5px" }, children: "STEP 1 \u2014 PAY VIA UPI" }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", { href: upiUrl, style: { display: "block", background: "#FFF", color: "#1A9C3E", textAlign: "center", padding: "12px", borderRadius: 10, fontWeight: 700, fontSize: 15, textDecoration: "none", marginBottom: 8 }, children: [
-                "\u{1F4B3} Open UPI App ",
-                amt > 0 ? "\u2014 " + fmtRupee(amt) : ""
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { display: "flex", justifyContent: "center", gap: 16 }, children: ["GPay", "PhonePe", "Paytm", "BHIM"].map(function(app) {
-                return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { color: "rgba(255,255,255,.7)", fontSize: 11 }, children: app }, app);
-              }) }),
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "rgba(255,255,255,.6)", fontSize: 11, marginTop: 8, textAlign: "center" }, children: "After paying, fill details below and submit for admin verification" })
-            ] });
-          }(),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { background: "linear-gradient(135deg,#0F5C2A,#1A9C3E)", borderRadius: 14, padding: "14px 16px", marginBottom: 16 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "rgba(255,255,255,.7)", fontSize: 11, marginBottom: 2, letterSpacing: "0.5px" }, children: "STEP 1 \u2014 PAY VIA UPI" }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)(UpiPayButtons, { info: resAptInfo, flatId, month: payForm.billing_month || getCurrentMonth(), amount: payForm.amount, variant: "light" }),
+            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "rgba(255,255,255,.6)", fontSize: 11, marginTop: 8, textAlign: "center" }, children: "After paying, fill details below and submit for admin verification" })
+          ] }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 12, fontWeight: 700, color: "var(--muted)", letterSpacing: "1px", marginBottom: 10 }, children: "STEP 2 \u2014 FILL PAYMENT DETAILS" }),
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { display: "flex", gap: 0, marginBottom: 14, borderRadius: 10, overflow: "hidden", border: "1.5px solid var(--border)" }, children: [["single", "\u{1F4C5} Current/Past"], ["advance", "\u23E9 Advance"]].map(function(x) {
             return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
@@ -7116,16 +7215,7 @@ function TenantInfoTab(props) {
           /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ir-value", style: { wordBreak: "break-all", fontFamily: row[0] === "Account Number" || row[0] === "IFSC Code" ? "monospace" : "inherit" }, children: row[1] })
         ] }, row[0]);
       }),
-      function() {
-        var upiId = aptInfo.upi_id || "pallazoapartmentresidentswelfareassociationmedavakkam.ibz@icici";
-        var charge = props.flatCharge || 0;
-        var upiUrl = "upi://pay?pa=" + encodeURIComponent(upiId) + "&pn=" + encodeURIComponent("Antony Pallazo") + "&am=" + charge + "&cu=INR&tn=" + encodeURIComponent("Maintenance Payment");
-        return charge > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", { href: upiUrl, style: { display: "block", background: "#1A9C3E", color: "#FFF", textAlign: "center", padding: "13px", borderRadius: 10, fontWeight: 700, fontSize: 15, textDecoration: "none", marginTop: 12 }, children: [
-          "\u{1F4B3} Pay \u20B9",
-          charge.toLocaleString("en-IN"),
-          " via UPI"
-        ] }) : null;
-      }()
+      props.flatCharge > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(UpiPayButtons, { info: aptInfo, flatId: props.flatId, month: getCurrentMonth(), amount: props.flatCharge })
     ] })
   ] });
 }
