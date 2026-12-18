@@ -445,6 +445,50 @@ function AuthAccountsSheet(props) {
     ] })
   ] }) });
 }
+function InstallAppButton() {
+  var [evt, setEvt] = (0, import_react.useState)(null);
+  var [installed, setInstalled] = (0, import_react.useState)(false);
+  var [help, setHelp] = (0, import_react.useState)(false);
+  (0, import_react.useEffect)(function() {
+    function onPrompt(e) {
+      e.preventDefault();
+      setEvt(e);
+    }
+    function onInstalled() {
+      setInstalled(true);
+      setEvt(null);
+    }
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    window.addEventListener("appinstalled", onInstalled);
+    return function() {
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+  var standalone = window.matchMedia && window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  var ios = /iPhone|iPad|iPod/i.test(navigator && navigator.userAgent || "");
+  if (standalone || installed || !evt && !ios) return null;
+  async function install() {
+    if (evt) {
+      evt.prompt();
+      try {
+        await evt.userChoice;
+      } catch (e) {
+      }
+      setEvt(null);
+    } else setHelp(true);
+  }
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 16, textAlign: "center" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", onClick: install, style: { background: "transparent", border: "1.5px solid rgba(212,168,83,.7)", color: "#D4A853", borderRadius: 10, padding: "9px 18px", fontSize: 13, fontWeight: 600, cursor: "pointer" }, children: "\u{1F4F2} Install this app on your phone" }),
+    help && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { marginTop: 10, fontSize: 12, color: "rgba(255,255,255,.7)", lineHeight: 1.6 }, children: [
+      "On iPhone: tap the ",
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: "Share" }),
+      " button in Safari, then ",
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: "Add to Home Screen" }),
+      "."
+    ] })
+  ] });
+}
 function LoginScreen(props) {
   var [loginRole, setLoginRole] = (0, import_react.useState)("");
   var [flatId, setFlatId] = (0, import_react.useState)("");
@@ -772,6 +816,7 @@ function LoginScreen(props) {
         }, children: "\u{1F4DD} Register New Account" })
       ] })
     ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(InstallAppButton, {}),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { color: "rgba(255,255,255,.2)", fontSize: 11, marginTop: 18, textAlign: "center" }, children: "Antony Pallazo \xB7 Committee Management" })
   ] });
 }

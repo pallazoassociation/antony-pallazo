@@ -305,6 +305,33 @@ function AuthAccountsSheet(props) {
   );
 }
 
+// ── "Install this app" button (Android Chrome offers installation itself; iPhone needs two manual taps) ──
+function InstallAppButton() {
+  var [evt, setEvt] = useState(null);
+  var [installed, setInstalled] = useState(false);
+  var [help, setHelp] = useState(false);
+  useEffect(function() {
+    function onPrompt(e) { e.preventDefault(); setEvt(e); }
+    function onInstalled() { setInstalled(true); setEvt(null); }
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    window.addEventListener("appinstalled", onInstalled);
+    return function() { window.removeEventListener("beforeinstallprompt", onPrompt); window.removeEventListener("appinstalled", onInstalled); };
+  }, []);
+  var standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+  var ios = /iPhone|iPad|iPod/i.test((navigator && navigator.userAgent) || "");
+  if (standalone || installed || (!evt && !ios)) return null;   // already installed, or this browser can't install it
+  async function install() {
+    if (evt) { evt.prompt(); try { await evt.userChoice; } catch (e) {} setEvt(null); }
+    else setHelp(true);
+  }
+  return (
+    <div style={{marginTop:16,textAlign:"center"}}>
+      <button type="button" onClick={install} style={{background:"transparent",border:"1.5px solid rgba(212,168,83,.7)",color:"#D4A853",borderRadius:10,padding:"9px 18px",fontSize:13,fontWeight:600,cursor:"pointer"}}>📲 Install this app on your phone</button>
+      {help && <div style={{marginTop:10,fontSize:12,color:"rgba(255,255,255,.7)",lineHeight:1.6}}>On iPhone: tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.</div>}
+    </div>
+  );
+}
+
 function LoginScreen(props) {
   var [loginRole, setLoginRole] = useState("");
   var [flatId,    setFlatId]    = useState("");
@@ -479,6 +506,7 @@ function LoginScreen(props) {
           
         </>)}
       </div>
+      <InstallAppButton/>
       <div style={{color:"rgba(255,255,255,.2)",fontSize:11,marginTop:18,textAlign:"center"}}>Antony Pallazo · Committee Management</div>
     </div>
   );
